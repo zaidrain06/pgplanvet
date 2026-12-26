@@ -1,2 +1,51 @@
 # pgplanvet
-Query-Time PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution auditor, buffer/spill profiler, SARIF 2.1.0 linter, and Rust->WebAssembly visual flame-tree simulator (PV001-PV008).
+
+[![CI](https://github.com/zaidrain06/pgplanvet/actions/workflows/ci.yml/badge.svg)](https://github.com/zaidrain06/pgplanvet/actions/workflows/ci.yml)
+[![Live WASM Playground](https://img.shields.io/badge/Live_WASM_Simulator-zaidrain06.github.io%2Fpgplanvet-38bdf8)](https://zaidrain06.github.io/pgplanvet/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**Query-Time** PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)` execution auditor, buffer/spill profiler, and `SARIF 2.1.0` CI linter written in pure Rust and compiled to WebAssembly.
+
+**[Launch Interactive Rust->WASM Execution Flame Tree & Buffer Simulator ->](https://zaidrain06.github.io/pgplanvet/)**
+
+Part 4 of the 4-stage PostgreSQL Systems Reliability Suite:
+1. **Migration-Time:** [`pglockvet`](https://github.com/zaidrain06/pglockvet) - Catalog-aware DDL lock-queue & `pg_catalog` schema health auditor (`PG001-PG011`, `CAT001-CAT006`).
+2. **Storage-Time:** [`pgwalvet`](https://github.com/zaidrain06/pgwalvet) - 8 KB binary heap/index page, SIMD FNV-1a checksum, MVCC/HOT & `pg_wal` CRC-32C LSN chain inspector (`WV001-WV104`).
+3. **Wire / Runtime:** [`pgwire-fault`](https://github.com/zaidrain06/pgwire-fault) - Async Tokio L7 `pgwire` v3 protocol chaos & SQLSTATE pool-retry fault-injection proxy.
+4. **Query-Time:** **`pgplanvet`** - `EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)` execution tree analyzer (`PV001-PV008`).
+
+---
+
+## Detected Execution Hazards (`PV001-PV008`)
+
+| Rule | Severity | Execution Hazard Detected | Concrete Remediation |
+| :--- | :--- | :--- | :--- |
+| `PV001` | `error` / `warning` | **Cardinality Estimation Skew** (`Actual Rows / Plan Rows >= 10x` or `<= 0.1x` on leaf/unexplained join nodes) | `ANALYZE <table>` or multivariate `CREATE STATISTICS ON (a, b)` |
+| `PV002` | `error` | **External Disk Spill** (`Sort Space Type: Disk` / `external merge` or `Hash Batches > 1` exhausting `work_mem`) | Scoped `SET LOCAL work_mem` sized above peak spill footprint or order-matching index |
+| `PV003` | `error` / `warning` | **High-Selectivity Late Filter Discard** (`>= 90%` of scanned tuples discarded by post-scan `Filter`) | Composite or partial `CREATE INDEX CONCURRENTLY ... WHERE ...` |
+| `PV004` | `error` / `warning` | **Correlated Nested Loop Fanout** (`Nested Loop` probing inner scan across `>= 100` loops with heavy buffer churn) | Refresh outer statistics for `Hash Join` / `Merge Join` or index inner join key |
+| `PV005` | `error` / `warning` | **Index Only Scan Heap Fetch Degradation** (`Heap Fetches >= 20%` of returned rows due to stale Visibility Map) | `VACUUM` + lower `autovacuum_vacuum_scale_factor` (`0.01-0.02`) |
+| `PV006` | `warning` | **Cold Buffer Cache Miss Thrashing** (`Shared Read Blocks >= 50%` of leaf buffer accesses) | Narrow scanned range via partition pruning / covering index or size `shared_buffers` |
+| `PV007` | `error` / `warning` | **Lossy TID Bitmap Degradation** (`Lossy Heap Blocks > 0` forcing 8 KB full-page rechecks) | Increase `work_mem` so the TID bitmap stays exact in memory |
+| `PV008` | `error` | **Correlated SubPlan Per-Row Loop** (`Parent Relationship: SubPlan` re-evaluated per outer tuple) | Rewrite into `LATERAL` / `Hash Semi Join` or pre-aggregated join |
+
+---
+
+## Quick Start (CLI & CI SARIF 2.1.0)
+
+```bash
+# Build from source
+cargo install --path crates/pgplanvet-cli
+
+# Audit a captured PostgreSQL JSON execution plan
+psql "$DATABASE_URL" -Atq -c "EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) SELECT ..." | pgplanvet -
+
+# Emit SARIF 2.1.0 for GitHub Code Scanning
+pgplanvet --format sarif --fail-on none fixtures/checkout_incident_explain.json > results.sarif
+```
+
+## Architecture
+
+- **`crates/pgplanvet-core`**: Zero-Postgres pure-Rust parser computing true per-operator exclusive execution time (`actual_total_time * actual_loops - sum(non_initplan_children)`), rolled-up 8 KB buffer cache hit/read/temp-spill footprints, `PV001-PV008` rule diagnostics, `SARIF 2.1.0` serialization, and `proptest` property fuzzing.
+- **`crates/pgplanvet-cli`**: Native Unix/Windows CLI supporting `text`, `json`, and `sarif` output modes with configurable `--fail-on error|warning|none` exit codes.
+- **`crates/pgplanvet-wasm` + `web/`**: Raw `cdylib` `wasm32-unknown-unknown` FFI (`wasm_alloc`, `wasm_free`, `wasm_analyze`) running the exact same Rust engine client-side in the browser with zero JS logic duplication.
