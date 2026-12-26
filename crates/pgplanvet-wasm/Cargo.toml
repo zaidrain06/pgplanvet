@@ -1,0 +1,14 @@
+[package]
+name = "pgplanvet-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Raw WebAssembly FFI exports for pgplanvet-core (zero JS engine duplication)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pgplanvet-core = { path = "../pgplanvet-core" }
+serde_json.workspace = true

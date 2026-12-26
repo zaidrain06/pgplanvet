@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust Fmt, Clippy, Proptest & WASM Target
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release -p pgplanvet-wasm --target wasm32-unknown-unknown
+      - run: cargo run -p pgplanvet -- --fail-on none fixtures/checkout_incident_explain.json
+      - run: cargo run -p pgplanvet -- fixtures/healthy_partitioned_explain.json

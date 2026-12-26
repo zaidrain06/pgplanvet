@@ -1,0 +1,108 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Hash Join",
+      "Join Type": "Inner",
+      "Startup Cost": 1840.00,
+      "Total Cost": 6920.50,
+      "Plan Rows": 4200,
+      "Actual Startup Time": 148.20,
+      "Actual Total Time": 389.60,
+      "Actual Rows": 4150,
+      "Actual Loops": 1,
+      "Hash Cond": "(e.account_id = a.id)",
+      "Shared Hit Blocks": 3400,
+      "Shared Read Blocks": 920,
+      "Temp Read Blocks": 6144,
+      "Temp Written Blocks": 6144,
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Relation Name": "audit_events",
+          "Alias": "e",
+          "Startup Cost": 0.00,
+          "Total Cost": 3120.00,
+          "Plan Rows": 4800,
+          "Actual Startup Time": 0.18,
+          "Actual Total Time": 162.40,
+          "Actual Rows": 4500,
+          "Actual Loops": 1,
+          "Filter": "((payload_type = 'SETTLEMENT'::text) AND (SubPlan 1))",
+          "Rows Removed by Filter": 182000,
+          "Shared Hit Blocks": 2100,
+          "Shared Read Blocks": 720,
+          "Plans": [
+            {
+              "Node Type": "Aggregate",
+              "Strategy": "Plain",
+              "Parent Relationship": "SubPlan",
+              "Subplan Name": "SubPlan 1",
+              "Startup Cost": 4.20,
+              "Total Cost": 4.21,
+              "Plan Rows": 1,
+              "Actual Startup Time": 0.03,
+              "Actual Total Time": 0.03,
+              "Actual Rows": 1,
+              "Actual Loops": 3200,
+              "Shared Hit Blocks": 9600,
+              "Shared Read Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Scan",
+                  "Parent Relationship": "Outer",
+                  "Index Name": "ledger_holds_account_idx",
+                  "Relation Name": "ledger_holds",
+                  "Plan Rows": 2,
+                  "Actual Total Time": 0.02,
+                  "Actual Rows": 1,
+                  "Actual Loops": 3200,
+                  "Index Cond": "(account_id = e.account_id)",
+                  "Shared Hit Blocks": 9600,
+                  "Shared Read Blocks": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Node Type": "Hash",
+          "Parent Relationship": "Inner",
+          "Startup Cost": 1240.00,
+          "Total Cost": 1240.00,
+          "Plan Rows": 95000,
+          "Actual Startup Time": 145.90,
+          "Actual Total Time": 145.90,
+          "Actual Rows": 96400,
+          "Actual Loops": 1,
+          "Hash Buckets": 65536,
+          "Hash Batches": 8,
+          "Peak Memory Usage": 4096,
+          "Shared Hit Blocks": 1300,
+          "Shared Read Blocks": 200,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 6144,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Relation Name": "accounts",
+              "Alias": "a",
+              "Startup Cost": 0.00,
+              "Total Cost": 1240.00,
+              "Plan Rows": 95000,
+              "Actual Startup Time": 0.05,
+              "Actual Total Time": 41.20,
+              "Actual Rows": 96400,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 1300,
+              "Shared Read Blocks": 200
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 1.42,
+    "Execution Time": 396.15
+  }
+]

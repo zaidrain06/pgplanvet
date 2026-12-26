@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pgplanvet - Interactive Rust->WASM PostgreSQL EXPLAIN Execution & Buffer Auditor</title>
+  <meta name="description" content="Client-side Rust->WebAssembly PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution tree flamegraph, buffer cache/spill analyzer, and SARIF 2.1.0 linter (PV001-PV008)." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel-2: #162033;
+      --border: #24324a;
+      --text: #e5edf8;
+      --muted: #93a4bd;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+    }
+    code, pre, textarea { font-family: 'JetBrains Mono', monospace; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 20px 24px 56px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    .badge {
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 3px 9px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--accent);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(34,197,94,0.4); }
+    .suite-nav { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
+    .suite-nav a {
+      padding: 5px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+    }
+    .suite-nav a.active, .suite-nav a:hover { color: var(--text); border-color: var(--accent); text-decoration: none; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;
+    }
+    .btn {
+      cursor: pointer; font-size: 12.5px; font-weight: 600; padding: 7px 13px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text); transition: 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn.active-preset { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.35); }
+    .metrics {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin-bottom: 16px;
+    }
+    .metric-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px;
+    }
+    .metric-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .metric-val { font-family: 'JetBrains Mono', monospace; font-size: 21px; font-weight: 700; margin-top: 4px; }
+    .metric-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .heatbar-wrap {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px;
+    }
+    .heatbar-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12.5px; margin-bottom: 8px; }
+    .heatbar {
+      display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: #090d14; border: 1px solid var(--border);
+    }
+    .seg-hit { background: var(--green); }
+    .seg-read { background: var(--amber); }
+    .seg-spill { background: var(--red); }
+    .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+    @media (max-width: 1024px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .card-head {
+      padding: 11px 15px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+    }
+    .card-body { padding: 14px; }
+    .tree-node {
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 9px;
+      background: rgba(15, 23, 42, 0.72); cursor: pointer; transition: 0.14s;
+    }
+    .tree-node:hover, .tree-node.selected { border-color: var(--accent); background: rgba(22, 32, 51, 0.95); }
+    .node-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .node-title { font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 600; }
+    .pill {
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 2px 7px; border-radius: 5px;
+      background: #1e293b; color: var(--muted); border: 1px solid var(--border);
+    }
+    .pill.err { color: #fecaca; background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.45); }
+    .pill.warn { color: #fde68a; background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); }
+    .pill.good { color: #bbf7d0; background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.4); }
+    .flame-track { height: 7px; background: #0b101b; border-radius: 999px; overflow: hidden; margin: 7px 0; }
+    .flame-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+    .flame-fill.hot { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+    .node-stats { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+    .finding {
+      border: 1px solid var(--border); border-left: 4px solid var(--amber); border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 10px; background: #0d1422;
+    }
+    .finding.error { border-left-color: var(--red); }
+    .finding-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+    .finding-msg { font-size: 12px; color: #cbd5e1; margin: 5px 0; }
+    .finding-fix { font-size: 11.5px; color: #93c5fd; font-family: 'JetBrains Mono', monospace; background: rgba(15,23,42,0.9); padding: 6px 8px; border-radius: 5px; }
+    textarea {
+      width: 100%; min-height: 230px; background: #080c14; color: #dbeafe; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px; font-size: 12px; resize: vertical;
+    }
+    pre.sarif-box {
+      margin: 0; max-height: 280px; overflow: auto; background: #080c14; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px; font-size: 11.5px; color: #cbd5e1;
+    }
+    .tabs { display: flex; gap: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <h1>pgplanvet <span style="color:var(--muted);font-weight:500;">v0.1.0</span></h1>
+        <span class="badge">04 · QUERY-TIME · EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</span>
+        <span id="wasmStatus" class="badge">Loading Rust->WASM...</span>
+      </div>
+      <nav class="suite-nav" aria-label="PostgreSQL Systems Suite">
+        <a href="https://zaidrain06.github.io/pglockvet/" target="_blank" rel="noopener">01 · pglockvet (DDL)</a>
+        <a href="https://zaidrain06.github.io/pgwalvet/" target="_blank" rel="noopener">02 · pgwalvet (8KB Heap/WAL)</a>
+        <a href="https://zaidrain06.github.io/pgwire-fault/" target="_blank" rel="noopener">03 · pgwire-fault (L7 Wire)</a>
+        <a href="https://github.com/zaidrain06/pgplanvet" class="active" target="_blank" rel="noopener">04 · pgplanvet GitHub ↗</a>
+        <a href="https://zaidrain06.github.io/" target="_blank" rel="noopener">Portfolio ↗</a>
+      </nav>
+    </header>
+
+    <section class="controls">
+      <span style="font-size:12.5px;color:var(--muted);font-weight:600;">Incident Presets:</span>
+      <button class="btn active-preset" data-preset="checkout">1. Disk Sort Spill + Lossy Bitmap + Stale VM (120x Skew)</button>
+      <button class="btn" data-preset="hash_subplan">2. 8-Batch Hash Join Spill + 3,200x Correlated SubPlan</button>
+      <button class="btn" data-preset="healthy">3. Healthy Partitioned Index-Only Scan (0 Hazards)</button>
+      <div style="flex:1"></div>
+      <button id="runBtn" class="btn primary">Analyze in Rust->WASM</button>
+    </section>
+
+    <section class="metrics" id="metricsGrid"></section>
+
+    <section class="heatbar-wrap">
+      <div class="heatbar-head">
+        <strong>8 KB Buffer &amp; Temporary Disk I/O Footprint</strong>
+        <span id="ioLegend" style="font-family:'JetBrains Mono',monospace;color:var(--muted);font-size:12px;"></span>
+      </div>
+      <div class="heatbar">
+        <div id="barHit" class="seg-hit" style="width:100%"></div>
+        <div id="barRead" class="seg-read" style="width:0%"></div>
+        <div id="barSpill" class="seg-spill" style="width:0%"></div>
+      </div>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <span>Execution Flame Tree (Exclusive Time %, Cardinality Skew &amp; Node Buffers)</span>
+          <span id="nodeCounter" style="color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11.5px;"></span>
+        </div>
+        <div class="card-body" id="treeContainer"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="card">
+          <div class="card-head">
+            <span>Detected Hazards &amp; SQL Remediations (<code style="color:var(--accent)">PV001-PV008</code>)</span>
+            <span id="findingCounter" class="pill"></span>
+          </div>
+          <div class="card-body" id="findingsContainer"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) Input &amp; SARIF 2.1.0</span>
+            <div class="tabs">
+              <button id="tabInput" class="btn active-preset" style="padding:4px 9px;font-size:11.5px;">JSON Input</button>
+              <button id="tabSarif" class="btn" style="padding:4px 9px;font-size:11.5px;">SARIF 2.1.0 Output</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <textarea id="jsonInput" spellcheck="false"></textarea>
+            <pre id="sarifOutput" class="sarif-box" style="display:none;"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

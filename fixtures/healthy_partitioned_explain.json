@@ -1,0 +1,42 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Limit",
+      "Startup Cost": 0.43,
+      "Total Cost": 14.85,
+      "Plan Rows": 50,
+      "Actual Startup Time": 0.08,
+      "Actual Total Time": 0.41,
+      "Actual Rows": 50,
+      "Actual Loops": 1,
+      "Shared Hit Blocks": 56,
+      "Shared Read Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0,
+      "Plans": [
+        {
+          "Node Type": "Index Only Scan",
+          "Parent Relationship": "Outer",
+          "Scan Direction": "Backward",
+          "Index Name": "invoices_2026_12_tenant_created_incl_idx",
+          "Relation Name": "invoices_2026_12",
+          "Alias": "inv",
+          "Startup Cost": 0.43,
+          "Total Cost": 72.10,
+          "Plan Rows": 240,
+          "Actual Startup Time": 0.07,
+          "Actual Total Time": 0.36,
+          "Actual Rows": 50,
+          "Actual Loops": 1,
+          "Index Cond": "(tenant_id = 8812)",
+          "Rows Removed by Filter": 0,
+          "Heap Fetches": 0,
+          "Shared Hit Blocks": 56,
+          "Shared Read Blocks": 0
+        }
+      ]
+    },
+    "Planning Time": 0.32,
+    "Execution Time": 0.49
+  }
+]

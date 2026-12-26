@@ -1,0 +1,45 @@
+name: Deploy WASM Visual Simulator
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile Rust WASM & Package Interactive Simulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Compile pgplanvet-wasm & Assemble Site
+        run: |
+          cargo build --release -p pgplanvet-wasm --target wasm32-unknown-unknown
+          mkdir -p dist/fixtures
+          cp web/* dist/
+          cp target/wasm32-unknown-unknown/release/pgplanvet_wasm.wasm dist/pgplanvet_wasm.wasm
+          cp fixtures/*.json dist/fixtures/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

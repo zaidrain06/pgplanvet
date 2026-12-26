@@ -1,0 +1,15 @@
+[package]
+name = "pgplanvet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CLI & SARIF 2.1.0 PostgreSQL EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) execution linter"
+
+[[bin]]
+name = "pgplanvet"
+path = "src/main.rs"
+
+[dependencies]
+pgplanvet-core = { path = "../pgplanvet-core" }
+serde_json.workspace = true
