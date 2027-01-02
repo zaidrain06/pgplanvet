@@ -26,3 +26,6 @@ pkg-url = "{ repo }/releases/download/v{ version }/pgplanvet-darwin-arm64"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/v{ version }/pgplanvet-windows-amd64.exe"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/pgplanvet-darwin-amd64"
