@@ -6,6 +6,7 @@
   const PRESET_URLS = {
     checkout: 'fixtures/checkout_incident_explain.json',
     hash_subplan: 'fixtures/hash_spill_subplan_explain.json',
+    jit_parallel: 'fixtures/jit_parallel_starvation_explain.json',
     healthy: 'fixtures/healthy_partitioned_explain.json'
   };
 
@@ -55,7 +56,7 @@
       `<div class="metric-card"><div class="metric-label">Execution Time</div><div class="metric-val">${esc(exec)}</div><div class="metric-sub">${esc(plan)}</div></div>`,
       `<div class="metric-card"><div class="metric-label">Buffer Cache Hit Ratio</div><div class="metric-val" style="color:${hitColor}">${s.buffer_cache_hit_ratio_pct.toFixed(1)}%</div><div class="metric-sub">${s.total_shared_hit_blocks} hit / ${s.total_shared_read_blocks} read blks</div></div>`,
       `<div class="metric-card"><div class="metric-label">Temp Disk Spill</div><div class="metric-val" style="color:${s.temp_spill_mb > 0 ? 'var(--red)' : 'var(--green)'}">${s.temp_spill_mb.toFixed(2)} MB</div><div class="metric-sub">${s.total_temp_written_blocks} x 8KB temp blocks</div></div>`,
-      `<div class="metric-card"><div class="metric-label">Hazards (PV001-PV008)</div><div class="metric-val" style="color:${hazardColor}">${s.error_count} Err / ${s.warning_count} Warn</div><div class="metric-sub">Across ${s.node_count} plan nodes (SARIF 2.1.0)</div></div>`
+      `<div class="metric-card"><div class="metric-label">Hazards (PV001-PV010)</div><div class="metric-val" style="color:${hazardColor}">${s.error_count} Err / ${s.warning_count} Warn</div><div class="metric-sub">Across ${s.node_count} plan nodes (SARIF 2.1.0)</div></div>`
     ].join('');
 
     const totalMb = Math.max(0.001, s.shared_hit_mb + s.shared_read_mb + s.temp_spill_mb);
@@ -138,7 +139,7 @@
     counter.className = 'pill ' + (findings.some(f => f.severity === 'error') ? 'err' : (findings.length ? 'warn' : 'good'));
 
     if (!visible.length) {
-      findingsEl.innerHTML = `<div style="color:var(--green);font-size:13px;font-family:'JetBrains Mono',monospace;">Zero execution hazards detected on ${selectedNodeId ? 'node #' + selectedNodeId : 'this plan'} (PV001-PV008 clean).</div>`;
+      findingsEl.innerHTML = `<div style="color:var(--green);font-size:13px;font-family:'JetBrains Mono',monospace;">Zero execution hazards detected on ${selectedNodeId ? 'node #' + selectedNodeId : 'this plan'} (PV001-PV010 clean).</div>`;
       return;
     }
 

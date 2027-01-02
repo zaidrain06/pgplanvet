@@ -71,9 +71,21 @@ pub struct NormalizedNode {
     pub wal_records: u64,
     pub wal_fpi: u64,
     pub wal_bytes: u64,
+    pub workers_planned: u64,
+    pub workers_launched: u64,
     pub filter: Option<String>,
     pub index_cond: Option<String>,
     pub children: Vec<NormalizedNode>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct JitSummary {
+    pub functions: u64,
+    pub generation_ms: f64,
+    pub inlining_ms: f64,
+    pub optimization_ms: f64,
+    pub emission_ms: f64,
+    pub total_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +103,7 @@ pub struct PlanSummary {
     pub shared_hit_mb: f64,
     pub shared_read_mb: f64,
     pub temp_spill_mb: f64,
+    pub jit: Option<JitSummary>,
     pub error_count: usize,
     pub warning_count: usize,
     pub info_count: usize,
@@ -217,6 +230,8 @@ fn parse_plan_node(
         wal_records: num_u64(obj, "WAL Records"),
         wal_fpi: num_u64(obj, "WAL FPI"),
         wal_bytes: num_u64(obj, "WAL Bytes"),
+        workers_planned: num_u64(obj, "Workers Planned"),
+        workers_launched: num_u64(obj, "Workers Launched"),
         filter: str_opt(obj, "Filter"),
         index_cond: str_opt(obj, "Index Cond"),
         children,
@@ -492,6 +507,32 @@ fn evaluate_rules(node: &NormalizedNode, findings: &mut Vec<Finding>) {
         });
     }
 
+    if node.workers_planned > 0
+        && node.actual_rows.is_some()
+        && node.workers_launched < node.workers_planned
+    {
+        let shortfall = node.workers_planned - node.workers_launched;
+        findings.push(Finding {
+            rule_id: "PV010".to_string(),
+            severity: if node.workers_launched == 0 {
+                Severity::Error
+            } else {
+                Severity::Warning
+            },
+            node_id: node.node_id,
+            node_path: node.path.clone(),
+            node_type: node.node_type.clone(),
+            relation: node.relation.clone(),
+            title: "Parallel Worker Pool Starvation".to_string(),
+            message: format!(
+                "{} planned {} parallel workers, but only {} launched ({} worker shortfall due to pool saturation).",
+                node.node_type, node.workers_planned, node.workers_launched, shortfall
+            ),
+            remediation: "Inspect max_parallel_workers and max_worker_processes saturation under peak concurrency, or lower max_parallel_workers_per_gather on latency-sensitive OLTP queries.".to_string(),
+            metric_value: shortfall as f64,
+        });
+    }
+
     for child in &node.children {
         evaluate_rules(child, findings);
     }
@@ -547,8 +588,56 @@ pub fn analyze_explain_json(input: &str) -> Result<AnalysisReport, String> {
         .unwrap_or(0.0);
     assign_time_shares(&mut root, exec_ref);
 
+    let jit = env_obj.get("JIT").and_then(|j| j.as_object()).map(|j| {
+        let timing = j.get("Timing").and_then(|t| t.as_object());
+        let generation_ms = timing.and_then(|t| num_f64(t, "Generation")).unwrap_or(0.0);
+        let inlining_ms = timing.and_then(|t| num_f64(t, "Inlining")).unwrap_or(0.0);
+        let optimization_ms = timing
+            .and_then(|t| num_f64(t, "Optimization"))
+            .unwrap_or(0.0);
+        let emission_ms = timing.and_then(|t| num_f64(t, "Emission")).unwrap_or(0.0);
+        let total_ms = timing
+            .and_then(|t| num_f64(t, "Total"))
+            .unwrap_or(generation_ms + inlining_ms + optimization_ms + emission_ms);
+        JitSummary {
+            functions: num_u64(j, "Functions"),
+            generation_ms,
+            inlining_ms,
+            optimization_ms,
+            emission_ms,
+            total_ms,
+        }
+    });
+
     let mut findings = Vec::new();
     evaluate_rules(&root, &mut findings);
+
+    if let Some(ref j) = jit {
+        if exec_ref >= 10.0 && j.total_ms >= 10.0 {
+            let jit_pct = ((j.total_ms / exec_ref) * 100.0).clamp(0.0, 100.0);
+            if jit_pct >= 50.0 {
+                findings.push(Finding {
+                    rule_id: "PV009".to_string(),
+                    severity: if jit_pct >= 75.0 && j.total_ms >= 25.0 {
+                        Severity::Error
+                    } else {
+                        Severity::Warning
+                    },
+                    node_id: root.node_id,
+                    node_path: root.path.clone(),
+                    node_type: root.node_type.clone(),
+                    relation: root.relation.clone(),
+                    title: "LLVM JIT Compilation Overhead Dominance".to_string(),
+                    message: format!(
+                        "LLVM JIT compilation consumed {:.2} ms ({:.1}% of {:.2} ms total execution across {} compiled functions; Optimization={:.1}ms, Emission={:.1}ms).",
+                        j.total_ms, jit_pct, exec_ref, j.functions, j.optimization_ms, j.emission_ms
+                    ),
+                    remediation: "Disable JIT for short-lived OLTP queries (`SET LOCAL jit = off`) or raise `jit_above_cost` / `jit_inline_above_cost` / `jit_optimize_above_cost` so LLVM only compiles long analytical scans.".to_string(),
+                    metric_value: jit_pct,
+                });
+            }
+        }
+    }
     findings.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -594,6 +683,7 @@ pub fn analyze_explain_json(input: &str) -> Result<AnalysisReport, String> {
         shared_hit_mb: (total_hit as f64 * 8.0) / 1024.0,
         shared_read_mb: (total_read as f64 * 8.0) / 1024.0,
         temp_spill_mb: (total_temp_w.max(total_temp_r) as f64 * 8.0) / 1024.0,
+        jit,
         error_count,
         warning_count,
         info_count,
@@ -616,7 +706,9 @@ pub fn to_sarif_json(report: &AnalysisReport, artifact_uri: &str) -> Value {
         {"id": "PV005", "name": "IndexOnlyHeapFetchDegradation", "shortDescription": {"text": "Index Only Scan fell back to heavy heap page fetches (stale Visibility Map)"}},
         {"id": "PV006", "name": "BufferCacheReadThrashing", "shortDescription": {"text": "Leaf scan dominated by physical block reads over shared_buffers hits"}},
         {"id": "PV007", "name": "LossyBitmapHeapDegradation", "shortDescription": {"text": "Bitmap Heap Scan degraded to lossy 8KB page rechecks"}},
-        {"id": "PV008", "name": "CorrelatedSubPlanLoop", "shortDescription": {"text": "Correlated SubPlan executed repeatedly per outer row"}}
+        {"id": "PV008", "name": "CorrelatedSubPlanLoop", "shortDescription": {"text": "Correlated SubPlan executed repeatedly per outer row"}},
+        {"id": "PV009", "name": "JitCompilationOverheadDominance", "shortDescription": {"text": "LLVM JIT compilation consumed >=50% of total query execution time"}},
+        {"id": "PV010", "name": "ParallelWorkerPoolStarvation", "shortDescription": {"text": "Gather/Gather Merge launched fewer parallel workers than planned"}}
     ]);
 
     let results: Vec<Value> = report
@@ -794,5 +886,241 @@ mod tests {
             prop_assert!(rep.summary.buffer_cache_hit_ratio_pct >= 0.0 && rep.summary.buffer_cache_hit_ratio_pct <= 100.0);
             prop_assert!(rep.root.time_share_pct >= 0.0 && rep.root.time_share_pct <= 100.0);
         }
+    }
+
+    #[test]
+    fn detects_late_filter_discard_pv003_and_cold_cache_pv006() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Seq Scan",
+            "Relation Name": "events",
+            "Plan Rows": 1000,
+            "Actual Rows": 50,
+            "Actual Loops": 1,
+            "Actual Total Time": 48.0,
+            "Rows Removed by Filter": 35000,
+            "Filter": "(tenant_id = 42)",
+            "Shared Hit Blocks": 120,
+            "Shared Read Blocks": 1800
+          },
+          "Execution Time": 48.5
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid plan");
+        let ids: Vec<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(ids.contains(&"PV003"), "expected PV003, got {ids:?}");
+        assert!(ids.contains(&"PV006"), "expected PV006, got {ids:?}");
+    }
+
+    #[test]
+    fn detects_hash_batch_spill_pv002_and_correlated_subplan_pv008() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Hash Join",
+            "Join Type": "Inner",
+            "Plan Rows": 800,
+            "Actual Rows": 800,
+            "Actual Loops": 1,
+            "Actual Total Time": 95.0,
+            "Hash Batches": 8,
+            "Peak Memory Usage": 4096,
+            "Temp Written Blocks": 1024,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "invoices",
+                "Plan Rows": 800,
+                "Actual Rows": 800,
+                "Actual Loops": 1,
+                "Actual Total Time": 12.0
+              },
+              {
+                "Node Type": "Index Scan",
+                "Parent Relationship": "SubPlan",
+                "Relation Name": "ledger_entries",
+                "Plan Rows": 1,
+                "Actual Rows": 1,
+                "Actual Loops": 150,
+                "Actual Total Time": 0.4
+              }
+            ]
+          },
+          "Execution Time": 96.0
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid plan");
+        let ids: Vec<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(
+            ids.contains(&"PV002"),
+            "expected PV002 hash spill, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"PV008"),
+            "expected PV008 correlated subplan, got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn detects_nested_loop_fanout_pv004() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Nested Loop",
+            "Plan Rows": 250,
+            "Actual Rows": 250,
+            "Actual Loops": 1,
+            "Actual Total Time": 140.0,
+            "Plans": [
+              {
+                "Node Type": "Index Scan",
+                "Relation Name": "users",
+                "Plan Rows": 250,
+                "Actual Rows": 250,
+                "Actual Loops": 1,
+                "Actual Total Time": 2.0
+              },
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "sessions",
+                "Plan Rows": 10,
+                "Actual Rows": 1,
+                "Actual Loops": 250,
+                "Actual Total Time": 0.5,
+                "Shared Hit Blocks": 5000
+              }
+            ]
+          },
+          "Execution Time": 141.0
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid plan");
+        assert!(rep
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "PV004" && f.severity == Severity::Error));
+    }
+
+    #[test]
+    fn detects_jit_compilation_dominance_pv009() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Index Scan",
+            "Relation Name": "payments",
+            "Plan Rows": 20,
+            "Actual Rows": 18,
+            "Actual Loops": 1,
+            "Actual Total Time": 64.0,
+            "Shared Hit Blocks": 32
+          },
+          "Planning Time": 1.4,
+          "JIT": {
+            "Functions": 29,
+            "Options": { "Inlining": true, "Optimization": true, "Expressions": true, "Deforming": true },
+            "Timing": {
+              "Generation": 3.2,
+              "Inlining": 8.4,
+              "Optimization": 31.0,
+              "Emission": 14.8,
+              "Total": 57.4
+            }
+          },
+          "Execution Time": 65.0
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid jit plan");
+        let pv9 = rep
+            .findings
+            .iter()
+            .find(|f| f.rule_id == "PV009")
+            .expect("expected PV009");
+        assert_eq!(pv9.severity, Severity::Error);
+        assert_eq!(rep.summary.jit.as_ref().unwrap().functions, 29);
+    }
+
+    #[test]
+    fn detects_parallel_worker_starvation_pv010() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Gather",
+            "Workers Planned": 4,
+            "Workers Launched": 0,
+            "Plan Rows": 10000,
+            "Actual Rows": 9800,
+            "Actual Loops": 1,
+            "Actual Total Time": 88.0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "shipments",
+                "Plan Rows": 2500,
+                "Actual Rows": 9800,
+                "Actual Loops": 1,
+                "Actual Total Time": 84.0
+              }
+            ]
+          },
+          "Execution Time": 89.0
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid parallel plan");
+        let pv10 = rep
+            .findings
+            .iter()
+            .find(|f| f.rule_id == "PV010")
+            .expect("expected PV010");
+        assert_eq!(pv10.severity, Severity::Error);
+        assert_eq!(pv10.metric_value, 4.0);
+    }
+
+    #[test]
+    fn healthy_plan_with_full_parallel_workers_emits_zero_findings() {
+        let plan = r#"[{
+          "Plan": {
+            "Node Type": "Gather",
+            "Workers Planned": 2,
+            "Workers Launched": 2,
+            "Plan Rows": 400,
+            "Actual Rows": 410,
+            "Actual Loops": 1,
+            "Actual Total Time": 4.2,
+            "Shared Hit Blocks": 64,
+            "Plans": [
+              {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "orders_2026_12",
+                "Index Name": "orders_2026_12_covering_idx",
+                "Plan Rows": 200,
+                "Actual Rows": 205,
+                "Actual Loops": 2,
+                "Actual Total Time": 1.8,
+                "Heap Fetches": 0,
+                "Shared Hit Blocks": 64
+              }
+            ]
+          },
+          "Execution Time": 4.5
+        }]"#;
+        let rep = analyze_explain_json(plan).expect("valid clean plan");
+        assert!(
+            rep.findings.is_empty(),
+            "expected 0 findings, got {:?}",
+            rep.findings
+        );
+    }
+
+    #[test]
+    fn sarif_2_1_0_schema_lists_all_ten_rules_and_driver_version() {
+        let plan = r#"{"Node Type": "Result", "Plan Rows": 1, "Actual Rows": 1, "Actual Loops": 1, "Actual Total Time": 0.05}"#;
+        let rep = analyze_explain_json(plan).expect("bare node plan");
+        let sarif = to_sarif_json(&rep, "query.explain.json");
+        assert_eq!(sarif["version"], "2.1.0");
+        let driver = &sarif["runs"][0]["tool"]["driver"];
+        assert_eq!(driver["name"], "pgplanvet");
+        assert_eq!(driver["version"], env!("CARGO_PKG_VERSION"));
+        let rules = driver["rules"].as_array().expect("rules array");
+        assert_eq!(rules.len(), 10);
+        assert_eq!(rules[8]["id"], "PV009");
+        assert_eq!(rules[9]["id"], "PV010");
+    }
+
+    #[test]
+    fn rejects_empty_and_non_explain_json_inputs_cleanly() {
+        assert!(analyze_explain_json("   ").is_err());
+        assert!(analyze_explain_json("[]").is_err());
+        assert!(analyze_explain_json(r#"{"hello": "world"}"#).is_err());
     }
 }

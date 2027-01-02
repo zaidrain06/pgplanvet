@@ -24,4 +24,10 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build --release -p pgplanvet-wasm --target wasm32-unknown-unknown
       - run: cargo run -p pgplanvet -- --fail-on none fixtures/checkout_incident_explain.json
-      - run: cargo run -p pgplanvet -- fixtures/healthy_partitioned_explain.json
+      - run: cargo run -p pgplanvet -- --fail-on none fixtures/jit_parallel_starvation_explain.json
+      - run: cargo run -p pgplanvet -- --sarif-out /tmp/pgplanvet.sarif fixtures/healthy_partitioned_explain.json
+      - name: Test Composite GitHub Action
+        uses: ./
+        with:
+          plan-file: fixtures/healthy_partitioned_explain.json
+          sarif-file: /tmp/action_out.sarif

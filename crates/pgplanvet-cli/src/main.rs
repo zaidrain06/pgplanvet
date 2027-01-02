@@ -7,7 +7,7 @@ use std::process;
 fn print_usage() {
     eprintln!(
         "pgplanvet v{} - PostgreSQL EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) Query Plan Auditor\n\
-         Usage: pgplanvet [--format text|json|sarif] [--fail-on error|warning|none] [<plan.json>|-]",
+         Usage: pgplanvet [--format text|json|sarif] [--sarif-out <file>] [--fail-on error|warning|none] [<plan.json>|-]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -16,6 +16,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut format = "text".to_string();
     let mut fail_on = "error".to_string();
+    let mut sarif_out: Option<String> = None;
     let mut file_arg: Option<String> = None;
 
     let mut i = 0;
@@ -35,6 +36,10 @@ fn main() {
             }
             "--fail-on" if i + 1 < args.len() => {
                 fail_on = args[i + 1].clone();
+                i += 2;
+            }
+            "--sarif-out" if i + 1 < args.len() => {
+                sarif_out = Some(args[i + 1].clone());
                 i += 2;
             }
             other if other.starts_with('-') && other != "-" => {
@@ -95,7 +100,7 @@ fn main() {
                 report.summary.temp_spill_mb
             );
             if report.findings.is_empty() {
-                println!("No execution hazards detected (PV001-PV008 clean).");
+                println!("No execution hazards detected (PV001-PV010 clean).");
             } else {
                 for f in &report.findings {
                     let sev = match f.severity {
@@ -107,6 +112,15 @@ fn main() {
                     println!("        fix: {}", f.remediation);
                 }
             }
+        }
+    }
+
+    if let Some(ref out_path) = sarif_out {
+        let sarif = to_sarif_json(&report, &uri);
+        let serialized = serde_json::to_string_pretty(&sarif).unwrap();
+        if let Err(e) = fs::write(out_path, format!("{serialized}\n")) {
+            eprintln!("Failed writing SARIF output to '{out_path}': {e}");
+            process::exit(2);
         }
     }
 

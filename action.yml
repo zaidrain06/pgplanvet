@@ -1,0 +1,107 @@
+name: 'pgplanvet - PostgreSQL EXPLAIN Execution & Buffer Auditor'
+description: 'Audit captured PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution plans with SARIF 2.1.0 gating (PV001-PV010).'
+author: 'Omer Said Yagmur (zaidrain06)'
+branding:
+  icon: 'activity'
+  color: 'blue'
+
+inputs:
+  plan-file:
+    description: 'Path to captured PostgreSQL EXPLAIN (FORMAT JSON) file'
+    required: true
+  format:
+    description: 'Output format (text, json, sarif)'
+    required: false
+    default: 'text'
+  fail-on:
+    description: 'Severity threshold to fail CI (error, warning, none)'
+    required: false
+    default: 'error'
+  sarif-file:
+    description: 'Optional file path to also write SARIF 2.1.0 output'
+    required: false
+    default: ''
+  version:
+    description: 'Release version tag (vX.Y.Z or latest)'
+    required: false
+    default: 'v0.2.0'
+
+outputs:
+  exit-code:
+    description: 'Exit code of pgplanvet'
+    value: ${{ steps.run.outputs.exit_code }}
+  sarif-file:
+    description: 'Generated SARIF 2.1.0 path'
+    value: ${{ steps.run.outputs.sarif_file }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install pgplanvet
+      shell: bash
+      run: |
+        RAW_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+        ARCH=$(uname -m)
+        BIN_NAME="pgplanvet"
+        ASSET=""
+        case "$RAW_OS" in
+          linux*)
+            if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
+              ASSET="pgplanvet-linux-amd64"
+            fi
+            ;;
+          darwin*)
+            if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
+              ASSET="pgplanvet-darwin-arm64"
+            fi
+            ;;
+          mingw*|msys*|cygwin*)
+            ASSET="pgplanvet-windows-amd64.exe"
+            BIN_NAME="pgplanvet.exe"
+            ;;
+        esac
+
+        VER="${{ inputs.version }}"
+        BIN_DIR="$RUNNER_TEMP/pgplanvet-bin"
+        mkdir -p "$BIN_DIR"
+
+        DOWNLOADED=0
+        if [ -n "$ASSET" ]; then
+          if [ "$VER" = "latest" ]; then
+            URL="https://github.com/zaidrain06/pgplanvet/releases/latest/download/${ASSET}"
+          else
+            URL="https://github.com/zaidrain06/pgplanvet/releases/download/${VER}/${ASSET}"
+          fi
+          if curl -fsSL "$URL" -o "$BIN_DIR/$BIN_NAME"; then
+            chmod +x "$BIN_DIR/$BIN_NAME" || true
+            DOWNLOADED=1
+          fi
+        fi
+
+        if [ "$DOWNLOADED" -eq 0 ]; then
+          cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml" -p pgplanvet
+          cp "${{ github.action_path }}/target/release/$BIN_NAME" "$BIN_DIR/$BIN_NAME"
+        fi
+        echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+    - name: Run pgplanvet
+      id: run
+      shell: bash
+      env:
+        INPUT_PLAN: ${{ inputs.plan-file }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        ARGS=("--format" "$INPUT_FORMAT" "--fail-on" "$INPUT_FAIL_ON")
+        if [ -n "$INPUT_SARIF" ]; then
+          ARGS+=("--sarif-out" "$INPUT_SARIF")
+        fi
+        ARGS+=("$INPUT_PLAN")
+        set +e
+        pgplanvet "${ARGS[@]}"
+        CODE=$?
+        set -e
+        echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+        echo "sarif_file=$INPUT_SARIF" >> "$GITHUB_OUTPUT"
+        exit $CODE

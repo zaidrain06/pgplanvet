@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>pgplanvet - Interactive Rust->WASM PostgreSQL EXPLAIN Execution & Buffer Auditor</title>
-  <meta name="description" content="Client-side Rust->WebAssembly PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution tree flamegraph, buffer cache/spill analyzer, and SARIF 2.1.0 linter (PV001-PV008)." />
+  <meta name="description" content="Client-side Rust->WebAssembly PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution tree flamegraph, buffer cache/spill analyzer, and SARIF 2.1.0 linter (PV001-PV010)." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -131,7 +131,7 @@
   <div class="wrap">
     <header class="topbar">
       <div class="brand">
-        <h1>pgplanvet <span style="color:var(--muted);font-weight:500;">v0.1.0</span></h1>
+        <h1>pgplanvet <span style="color:var(--muted);font-weight:500;">v0.2.0</span></h1>
         <span class="badge">04 · QUERY-TIME · EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</span>
         <span id="wasmStatus" class="badge">Loading Rust->WASM...</span>
       </div>
@@ -148,7 +148,8 @@
       <span style="font-size:12.5px;color:var(--muted);font-weight:600;">Incident Presets:</span>
       <button class="btn active-preset" data-preset="checkout">1. Disk Sort Spill + Lossy Bitmap + Stale VM (120x Skew)</button>
       <button class="btn" data-preset="hash_subplan">2. 8-Batch Hash Join Spill + 3,200x Correlated SubPlan</button>
-      <button class="btn" data-preset="healthy">3. Healthy Partitioned Index-Only Scan (0 Hazards)</button>
+      <button class="btn" data-preset="jit_parallel">3. LLVM JIT Overhead (77%) + Parallel Worker Starvation</button>
+      <button class="btn" data-preset="healthy">4. Healthy Partitioned Index-Only Scan (0 Hazards)</button>
       <div style="flex:1"></div>
       <button id="runBtn" class="btn primary">Analyze in Rust->WASM</button>
     </section>
@@ -179,7 +180,7 @@
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div class="card">
           <div class="card-head">
-            <span>Detected Hazards &amp; SQL Remediations (<code style="color:var(--accent)">PV001-PV008</code>)</span>
+            <span>Detected Hazards &amp; SQL Remediations (<code style="color:var(--accent)">PV001-PV010</code>)</span>
             <span id="findingCounter" class="pill"></span>
           </div>
           <div class="card-body" id="findingsContainer"></div>

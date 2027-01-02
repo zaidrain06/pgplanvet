@@ -65,3 +65,31 @@ pub unsafe extern "C" fn wasm_analyze(ptr: *const u8, len: usize, emit_sarif: u3
     std::mem::forget(json);
     out_ptr
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_ffi_alloc_analyze_and_free_roundtrip() {
+        let sample = br#"[{"Plan":{"Node Type":"Gather","Workers Planned":4,"Workers Launched":1,"Plan Rows":500,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":42.0},"JIT":{"Functions":18,"Timing":{"Optimization":19.0,"Emission":9.0,"Total":31.0}},"Execution Time":45.0}]"#;
+        unsafe {
+            let in_ptr = wasm_alloc(sample.len());
+            std::ptr::copy_nonoverlapping(sample.as_ptr(), in_ptr, sample.len());
+            let out_ptr = wasm_analyze(in_ptr, sample.len(), 1);
+            wasm_free(in_ptr, sample.len());
+
+            let out_len = wasm_last_len();
+            let out_cap = wasm_last_cap();
+            let bytes = std::slice::from_raw_parts(out_ptr, out_len);
+            let parsed: serde_json::Value = serde_json::from_slice(bytes).expect("valid wasm json");
+            wasm_free(out_ptr, out_cap);
+
+            assert_eq!(parsed["ok"], true);
+            let findings = parsed["report"]["findings"].as_array().unwrap();
+            assert!(findings.iter().any(|f| f["rule_id"] == "PV009"));
+            assert!(findings.iter().any(|f| f["rule_id"] == "PV010"));
+            assert_eq!(parsed["sarif"]["version"], "2.1.0");
+        }
+    }
+}
