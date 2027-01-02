@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["postgresql", "explain", "database", "query-plan", "sarif"]
+categories = ["database", "command-line-utilities", "development-tools"]
 description = "CLI & SARIF 2.1.0 PostgreSQL EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) execution linter"
 
 [[bin]]
@@ -11,7 +15,7 @@ name = "pgplanvet"
 path = "src/main.rs"
 
 [dependencies]
-pgplanvet-core = { path = "../pgplanvet-core" }
+pgplanvet-core = { version = "0.3.0", path = "../pgplanvet-core" }
 serde_json.workspace = true
 
 [package.metadata.binstall]

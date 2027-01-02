@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgplanvet-core"
+readme = "../../README.md"
+keywords = ["postgresql", "explain", "database", "query-plan", "sarif"]
+categories = ["database", "command-line-utilities", "development-tools"]
 description = "Zero-Postgres static & runtime analyzer for PostgreSQL EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) execution plans"
 
 [dependencies]
