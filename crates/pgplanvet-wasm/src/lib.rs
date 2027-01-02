@@ -1,4 +1,4 @@
-use pgplanvet_core::{analyze_explain_json, to_sarif_json};
+use pgplanvet_core::{analyze_explain_json, diff_explain_json, diff_to_sarif_json, to_sarif_json};
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -57,6 +57,44 @@ pub unsafe extern "C" fn wasm_analyze(ptr: *const u8, len: usize, emit_sarif: u3
             Err(err) => serde_json::json!({ "ok": false, "error": err }),
         },
         Err(e) => serde_json::json!({ "ok": false, "error": format!("Invalid UTF-8: {e}") }),
+    };
+    let mut json = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+    LAST_OUT_LEN.store(json.len(), Ordering::Relaxed);
+    LAST_OUT_CAP.store(json.capacity(), Ordering::Relaxed);
+    let out_ptr = json.as_mut_ptr();
+    std::mem::forget(json);
+    out_ptr
+}
+
+/// # Safety
+/// `base_ptr` and `cand_ptr` must point to valid UTF-8 bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn wasm_diff(
+    base_ptr: *const u8,
+    base_len: usize,
+    cand_ptr: *const u8,
+    cand_len: usize,
+) -> *mut u8 {
+    let b_slice = if base_ptr.is_null() || base_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(base_ptr, base_len)
+    };
+    let c_slice = if cand_ptr.is_null() || cand_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(cand_ptr, cand_len)
+    };
+    let payload = match (std::str::from_utf8(b_slice), std::str::from_utf8(c_slice)) {
+        (Ok(b_txt), Ok(c_txt)) => match diff_explain_json(b_txt, c_txt) {
+            Ok(rep) => serde_json::json!({
+                "ok": true,
+                "report": rep,
+                "sarif": diff_to_sarif_json(&rep, "candidate.explain.json")
+            }),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }),
+        },
+        _ => serde_json::json!({ "ok": false, "error": "Invalid UTF-8 input" }),
     };
     let mut json = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
     LAST_OUT_LEN.store(json.len(), Ordering::Relaxed);

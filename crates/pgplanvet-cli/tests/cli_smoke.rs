@@ -35,3 +35,32 @@ fn cli_exits_nonzero_on_incident_fixture_by_default() {
         .expect("run pgplanvet on incident");
     assert_eq!(out.status.code(), Some(1));
 }
+
+#[test]
+fn cli_diff_catches_regression_between_healthy_and_incident_plans() {
+    let bin = env!("CARGO_BIN_EXE_pgplanvet");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let healthy = root.join("fixtures/healthy_partitioned_explain.json");
+    let incident = root.join("fixtures/checkout_incident_explain.json");
+    let sarif_tmp = std::env::temp_dir().join("pgplanvet_diff_test.sarif");
+
+    let out = Command::new(bin)
+        .args([
+            "diff",
+            "--sarif-out",
+            sarif_tmp.to_str().unwrap(),
+            healthy.to_str().unwrap(),
+            incident.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pgplanvet diff");
+    assert_eq!(out.status.code(), Some(1));
+    let _ = std::fs::remove_file(&sarif_tmp);
+
+    // Same plan vs itself must exit 0 cleanly
+    let clean = Command::new(bin)
+        .args(["diff", healthy.to_str().unwrap(), healthy.to_str().unwrap()])
+        .output()
+        .expect("run pgplanvet diff clean");
+    assert!(clean.status.success());
+}

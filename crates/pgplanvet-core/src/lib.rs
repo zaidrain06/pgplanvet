@@ -1,3 +1,8 @@
+pub mod diff;
+pub use diff::{
+    diff_explain_json, diff_reports, diff_to_sarif_json, PlanDiffReport, PlanRegression,
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1122,5 +1127,103 @@ mod tests {
         assert!(analyze_explain_json("   ").is_err());
         assert!(analyze_explain_json("[]").is_err());
         assert!(analyze_explain_json(r#"{"hello": "world"}"#).is_err());
+    }
+
+    #[test]
+    fn diff_detects_index_to_seq_scan_spill_and_latency_regressions() {
+        let baseline = r#"[{
+          "Plan": {
+            "Node Type": "Index Scan",
+            "Relation Name": "orders",
+            "Index Name": "orders_customer_created_idx",
+            "Startup Cost": 0.43,
+            "Total Cost": 28.5,
+            "Plan Rows": 120,
+            "Actual Rows": 115,
+            "Actual Loops": 1,
+            "Actual Total Time": 1.8,
+            "Shared Hit Blocks": 42,
+            "Shared Read Blocks": 0
+          },
+          "Execution Time": 2.1
+        }]"#;
+
+        let candidate = r#"[{
+          "Plan": {
+            "Node Type": "Sort",
+            "Startup Cost": 4210.0,
+            "Total Cost": 4590.0,
+            "Plan Rows": 25000,
+            "Actual Rows": 25000,
+            "Actual Loops": 1,
+            "Actual Total Time": 54.0,
+            "Sort Method": "external merge",
+            "Sort Space Used": 16384,
+            "Sort Space Type": "Disk",
+            "Shared Hit Blocks": 400,
+            "Shared Read Blocks": 1200,
+            "Temp Written Blocks": 2048,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "orders",
+                "Startup Cost": 0.0,
+                "Total Cost": 2890.0,
+                "Plan Rows": 25000,
+                "Actual Rows": 25000,
+                "Actual Loops": 1,
+                "Actual Total Time": 24.0,
+                "Shared Hit Blocks": 400,
+                "Shared Read Blocks": 1200
+              }
+            ]
+          },
+          "Execution Time": 55.4
+        }]"#;
+
+        let diff = diff_explain_json(baseline, candidate).expect("valid diff");
+        assert!(diff.has_regressions);
+        let ids: Vec<&str> = diff
+            .regressions
+            .iter()
+            .map(|r| r.rule_id.as_str())
+            .collect();
+        assert!(
+            ids.contains(&"PD001"),
+            "expected PD001 Seq Scan regression, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"PD002"),
+            "expected PD002 disk spill regression, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"PD003"),
+            "expected PD003 latency regression, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"PD004"),
+            "expected PD004 buffer amplification, got {ids:?}"
+        );
+
+        let sarif = diff_to_sarif_json(&diff, "candidate.explain.json");
+        assert_eq!(
+            sarif["runs"][0]["tool"]["driver"]["rules"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    #[test]
+    fn diff_passes_cleanly_when_candidate_improves_or_matches_baseline() {
+        let baseline = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":25.0,"Plan Rows":100,"Actual Rows":100,"Actual Loops":1,"Actual Total Time":4.0,"Shared Hit Blocks":30},"Execution Time":4.2}]"#;
+        let candidate = r#"[{"Plan":{"Node Type":"Index Only Scan","Relation Name":"orders","Total Cost":12.0,"Plan Rows":100,"Actual Rows":100,"Actual Loops":1,"Actual Total Time":1.1,"Heap Fetches":0,"Shared Hit Blocks":12},"Execution Time":1.2}]"#;
+        let diff = diff_explain_json(baseline, candidate).expect("valid diff");
+        assert!(
+            !diff.has_regressions,
+            "unexpected regressions: {:?}",
+            diff.regressions
+        );
     }
 }

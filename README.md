@@ -34,6 +34,19 @@ Part 4 of the 4-stage PostgreSQL Systems Reliability Suite:
 
 ---
 
+## Plan Regression Diff Engine (`pgplanvet diff` - `PD001-PD005`)
+
+Compare baseline (`main`) and candidate (`PR`) PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans in CI to fail builds before slow queries reach production:
+- **`PD001`**: Index / Bitmap Scan degraded into a full `Seq Scan` on the same table.
+- **`PD002`**: Newly introduced or `>= 2x` expanded temporary disk spill (`Sort` / `Hash` `work_mem` overflow).
+- **`PD003`**: Query `Execution Time` (`>= 2.0x`) or root `Total Cost` (`>= 2.5x`) blowup.
+- **`PD004`**: `>= 3.0x` 8 KB shared buffer block touch amplification.
+- **`PD005`**: Net-new `PV001-PV010` execution hazards absent from the baseline plan.
+
+```bash
+pgplanvet diff --sarif-out diff.sarif plans/baseline.json plans/pr_candidate.json
+```
+
 ## Quick Start (CLI & CI SARIF 2.1.0)
 
 ```bash
@@ -51,7 +64,7 @@ pgplanvet --sarif-out results.sarif --fail-on error fixtures/healthy_partitioned
 
 ```yaml
 - name: Audit captured PostgreSQL EXPLAIN JSON plan
-  uses: zaidrain06/pgplanvet@v0.2.0
+  uses: zaidrain06/pgplanvet@v0.3.0
   with:
     plan-file: artifacts/checkout_query.explain.json
     fail-on: error

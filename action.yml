@@ -7,8 +7,12 @@ branding:
 
 inputs:
   plan-file:
-    description: 'Path to captured PostgreSQL EXPLAIN (FORMAT JSON) file'
+    description: 'Path to captured PostgreSQL EXPLAIN (FORMAT JSON) file (or candidate plan in diff mode)'
     required: true
+  baseline-file:
+    description: 'Optional baseline EXPLAIN JSON file; when set, runs pgplanvet diff <baseline> <plan-file>'
+    required: false
+    default: ''
   format:
     description: 'Output format (text, json, sarif)'
     required: false
@@ -24,7 +28,7 @@ inputs:
   version:
     description: 'Release version tag (vX.Y.Z or latest)'
     required: false
-    default: 'v0.2.0'
+    default: 'v0.3.0'
 
 outputs:
   exit-code:
@@ -89,15 +93,24 @@ runs:
       shell: bash
       env:
         INPUT_PLAN: ${{ inputs.plan-file }}
+        INPUT_BASELINE: ${{ inputs.baseline-file }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_SARIF: ${{ inputs.sarif-file }}
       run: |
-        ARGS=("--format" "$INPUT_FORMAT" "--fail-on" "$INPUT_FAIL_ON")
+        ARGS=()
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=("diff")
+        fi
+        ARGS+=("--format" "$INPUT_FORMAT" "--fail-on" "$INPUT_FAIL_ON")
         if [ -n "$INPUT_SARIF" ]; then
           ARGS+=("--sarif-out" "$INPUT_SARIF")
         fi
-        ARGS+=("$INPUT_PLAN")
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=("$INPUT_BASELINE" "$INPUT_PLAN")
+        else
+          ARGS+=("$INPUT_PLAN")
+        fi
         set +e
         pgplanvet "${ARGS[@]}"
         CODE=$?

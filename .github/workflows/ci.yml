@@ -31,3 +31,5 @@ jobs:
         with:
           plan-file: fixtures/healthy_partitioned_explain.json
           sarif-file: /tmp/action_out.sarif
+      - name: Test Plan Regression Diff Mode
+        run: cargo run -p pgplanvet -- diff fixtures/healthy_partitioned_explain.json fixtures/healthy_partitioned_explain.json
